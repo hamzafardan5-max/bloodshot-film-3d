@@ -1,0 +1,171 @@
+/// Mooncity. A single breath holds on a glass habitat dome at a crater rim:
+/// cold regolith, warm windows, a blue Earth on the horizon.
+/// 1080×1920 vertical, 60 fps. Render one frame with:
+/// `./scripts/bloodshot frame mooncity f0 target/mooncity_f0.png`
+namespace bloodshot.mooncity
+
+priv const DOME_RADIUS: f32 = 2.9
+priv const DOME_HEIGHT: f32 = 3.0
+priv const GROUND_RADIUS: f32 = 26.0
+priv const EARTH_RADIUS: f32 = 3.0
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+@derive(Copy)
+pub struct Table {
+    priv ground: bloodshot.MeshId
+    priv dome: bloodshot.MeshId
+    priv habitat: bloodshot.MeshId
+    priv lamp: bloodshot.MeshId
+    priv earth: bloodshot.MeshId
+    priv card: bloodshot.MeshId
+}
+
+priv fn camera() -> bloodshot.Camera3D {
+    let eye = v(-13.4, 5.2, 19.6)
+    let aim = v(0.0, DOME_HEIGHT - 0.45, 0.0)
+    let focus = eye.sub(aim).length()
+    bloodshot.Camera3D.photograph(eye, aim, focus, 0.024, 0.050, 2.0)
+}
+
+priv fn dome_material() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0)
+        roughness: 0.02
+        ior: 1.5
+        transmission: 1.0
+        clearcoat: 0.18
+        coat_roughness: 0.03
+    }
+}
+
+priv fn regolith() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(0.078, 0.081, 0.086)
+        roughness: 0.93
+    }
+}
+
+priv fn habitat() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(0.36, 0.37, 0.38)
+        roughness: 0.38
+        metallic: 0.22
+    }
+}
+
+priv fn module_lamp() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0)
+        roughness: 0.0
+        emission: v(3.2, 2.5, 1.4)
+    }
+}
+
+priv fn earth_look() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(0.0, 0.0, 0.0)
+        roughness: 0.0
+        metallic: 0.0
+        emission: v(0.45, 0.65, 1.1)
+    }
+}
+
+priv fn expose(table: Table, mut s: bloodshot.Scene3D, open: bloodshot.Camera3D, close: bloodshot.Camera3D) {
+    s.begin_shutter(open, close, bloodshot.Trace3D {
+        spp: 32u32, bounces: 6u32, sample_key: .Some(27u64)
+        denoise_passes: 2u32, coverage_filter: 0.60
+        split_glass: true
+        environment: v(0.010, 0.014, 0.026), exposure: 1.30
+    })
+    s.instance(table.ground, bloodshot.Transform3D {}, regolith())
+    s.optical_shell(table.dome, bloodshot.Transform3D {}, dome_material(), 0.08)
+    s.instance(table.earth, bloodshot.Transform3D.at(v(-7.8, 8.6, -15.2)), earth_look())
+    // Inside the dome: three habitat cylinders with warm module lights.
+    s.instance(table.habitat, bloodshot.Transform3D.at(v(-0.45, 0.55, 0.1)), habitat())
+    s.instance(table.habitat, bloodshot.Transform3D.at(v(0.65, 0.55, 0.6)), habitat())
+    s.instance(table.habitat, bloodshot.Transform3D.at(v(0.1, 0.55, -0.9)), habitat())
+    s.instance(table.lamp, bloodshot.Transform3D.at(v(-0.45, 1.18, 0.1)), module_lamp())
+    s.instance(table.lamp, bloodshot.Transform3D.at(v(0.65, 1.18, 0.6)), module_lamp())
+    s.instance(table.lamp, bloodshot.Transform3D.at(v(0.1, 1.18, -0.9)), module_lamp())
+    // Key sun from the crater rim; low cool fill on the habitat.
+    let up = v(0.0, 1.0, 0.0)
+    let target = v(0.0, DOME_HEIGHT - 0.4, 0.0)
+    s.area_light(table.card, v(16.0, 14.0, 9.0), target, up, 2.6, 2.6, v(240.0, 232.0, 216.0))
+    s.area_light(table.card, v(-6.0, 2.2, 5.0), target, up, 0.9, 0.9, v(28.0, 31.0, 40.0))
+}
+
+impl bloodshot.Painter for Table {
+    fn draw(r: Table, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("moon city", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let _keep = bloodshot.secs(sample.t_ns)
+            let open = camera()
+            let close = camera()
+            expose(r, mut stage.scene3d, open, close)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.06, bloom_threshold: 1.35, bloom_intensity: 0.045
+                bloom_radius_px: 18.0, vignette: 0.16
+            })
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Table> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let ground = g.add(bloodshot.Mesh3D.disc(GROUND_RADIUS, 96))
+    let dome = g.add(bloodshot.Mesh3D.sphere(DOME_RADIUS, 4))
+    let habitat = g.add(bloodshot.Mesh3D.cylinder(0.48, 1.1, 48, true))
+    let lamp = g.add(bloodshot.Mesh3D.cylinder(0.32, 0.09, 24, true))
+    let earth = g.add(bloodshot.Mesh3D.sphere(EARTH_RADIUS, 4))
+    let card = g.add(bloodshot.Mesh3D.panel())
+    let table = Table {
+        ground, dome, habitat, lamp, earth, card
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("City")
+    seq.seek(bloodshot.ms(1400))
+    let _ = seq.beat("Rim")
+    bloodshot.Scene<Table> {
+        title: "Mooncity", duration_ns: bloodshot.ms(1400)
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(1080u32)
+            height_px: bloodshot.EvenPx(1920u32)
+            fps: bloodshot.Fps(60u32)
+            scale: bloodshot.BackingScale.OneX
+            theme: ui.tokens.Theme.Dark
+            shutter_samples: bloodshot.SubSamples(1u8)
+            shutter_deg: bloodshot.ShutterDeg(90u16)
+        }
+        rig: move table, geometry: move g
+        tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn mooncity_scene() -> bloodshot.Scene<Table> fails { bloodshot.Error } {
+    film()?
+}
+
+@derive(Copy)
+priv struct Settings {}
+
+priv fn bind_controls(mut _params: bloodshot.FilmParams) -> Result<Settings, bloodshot.Error> {
+    .Ok(Settings {})
+}
+
+priv fn build_film(_s: Settings) -> Result<bloodshot.Scene<Table>, bloodshot.Error> {
+    try { .Ok(mooncity_scene()?) } catch { e => .Err(e) }
+}
+
+/// Run Mooncity with film CLI arguments.
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    bloodshot.run_parametric_cli(args, bind_controls, build_film)
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}
